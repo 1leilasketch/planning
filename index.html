@@ -40,7 +40,7 @@ nav a{display:flex;flex-direction:column;align-items:center;gap:4px;text-decorat
 nav a.actif{color:#1F1F23;font-weight:600}
 dialog{border:none;border-radius:18px;padding:20px;width:min(92vw,420px)}
 dialog::backdrop{background:rgba(0,0,0,.3)}
-.hidden{display:none}
+.hidden{display:none!important}
 .erreur{color:#B2264F;font-size:13px}
 </style>
 </head>
@@ -64,6 +64,10 @@ dialog::backdrop{background:rgba(0,0,0,.3)}
     <button class="btn lien" id="btn-deco" type="button">Déconnexion</button>
   </div>
   <div class="bulle" id="message"></div>
+  <div id="bloc-notifs" class="hidden" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+    <button class="btn" type="button" id="btn-notifs" style="flex:1">Activer les notifications</button>
+    <p class="muted" id="info-notifs" style="flex-basis:100%"></p>
+  </div>
 
   <section>
     <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px">
@@ -224,7 +228,29 @@ $('form-ajout').addEventListener('submit', async (e) => {
   $('form-ajout').reset(); $('bloc-type').classList.add('hidden'); $('dlg').close(); charger();
 });
 
-sb.auth.onAuthStateChange(() => afficher());
+const b64 = (s) => { const p = '='.repeat((4 - s.length % 4) % 4); const r = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(r, c => c.charCodeAt(0)); };
+async function etatNotifs() {
+  const ok = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const reg = ok ? await navigator.serviceWorker.ready : null;
+  const abo = reg ? await reg.pushManager.getSubscription() : null;
+  $('bloc-notifs').classList.toggle('hidden', !!abo && Notification.permission === 'granted');
+  if (!ok) $('info-notifs').textContent = "Sur iPhone : installe d'abord Planning sur l'écran d'accueil (Partager › Sur l'écran d'accueil), puis ouvre-le depuis l'icône.";
+}
+$('btn-notifs').addEventListener('click', async () => {
+  try {
+    if (await Notification.requestPermission() !== 'granted') { $('info-notifs').textContent = 'Notifications refusées. Tu peux les autoriser dans les réglages du téléphone.'; return; }
+    const { data } = await sb.functions.invoke('notifs', { body: { action: 'vapid' } });
+    const reg = await navigator.serviceWorker.ready;
+    const abo = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(data.publicKey) });
+    const j = abo.toJSON();
+    await sb.from('push_abonnements').upsert({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth }, { onConflict: 'endpoint' });
+    await sb.functions.invoke('notifs', { body: { action: 'test' } });
+    $('info-notifs').textContent = 'Activées. Une notif de test vient de partir.';
+    etatNotifs();
+  } catch (e) { $('info-notifs').textContent = 'Erreur : ' + e.message; }
+});
+
+sb.auth.onAuthStateChange((ev) => { afficher(); if (ev === 'SIGNED_IN' || ev === 'INITIAL_SESSION') etatNotifs(); });
 afficher();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 </script>
